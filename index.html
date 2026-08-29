@@ -18,6 +18,7 @@
     --teal: #4F7268;
     --rose: #B5675C;
     --rose-dim: #8C4E45;
+    --custom: #6E5C46;
     --text-dark: #241F16;
     --text-muted: #6B6153;
     --text-on-ink: #EFE7D8;
@@ -29,7 +30,7 @@
   .topbar { background:var(--ink); color:var(--paper); padding:10px 14px; display:flex; align-items:center; justify-content:space-between; z-index:20; }
   .topbar .title { font-weight:800; font-size:14px; }
   .topbar .sub { font-family:'JetBrains Mono',monospace; font-size:10px; color:var(--text-on-ink-muted); }
-  .view { flex:1; min-height:0; position:relative; display:none; }
+  .view { flex:1; min-height:0; position:relative; display:none; isolation:isolate; overflow:hidden; }
   .view.active { display:block; }
   #map { width:100%; height:100%; touch-action:none; }
   .mode-toggle { position:absolute; top:10px; left:10px; z-index:15; background:var(--ink); border-radius:999px; display:flex; padding:3px; gap:2px; box-shadow:0 2px 8px rgba(0,0,0,.3); }
@@ -52,6 +53,11 @@
   .chip { font-size:12.5px; padding:6px 12px; border-radius:999px; border:1px solid var(--paper-line); background:transparent; color:var(--text-dark); cursor:pointer; }
   .chip.selected { color:var(--paper); font-weight:700; }
   .chip.disabled { opacity:.5; cursor:not-allowed; }
+  .selected-chip { font-size:12.5px; padding:6px 8px 6px 12px; border-radius:999px; background:var(--custom); color:var(--paper); display:inline-flex; align-items:center; gap:6px; }
+  .selected-chip button { background:rgba(255,255,255,.25); border:none; color:var(--paper); width:16px; height:16px; border-radius:50%; font-size:11px; line-height:1; cursor:pointer; }
+  .suggestion-item { padding:9px 12px; font-size:13px; color:var(--text-dark); cursor:pointer; border-bottom:1px solid var(--paper-line); }
+  .suggestion-item:last-child { border-bottom:none; }
+  .suggestion-item.add-new { color:var(--rose-dim); font-weight:700; }
 
   textarea.cap { width:100%; margin-top:6px; padding:10px; border-radius:8px; border:1px solid var(--paper-line); background:var(--paper-dim); color:var(--text-dark); font-family:'Vazirmatn',sans-serif; font-size:13px; height:56px; resize:none; outline:none; }
   .counter { font-family:'JetBrains Mono',monospace; font-size:10px; color:var(--text-muted); text-align:left; margin:4px 0 12px; }
@@ -148,6 +154,14 @@
       <div class="sheet-handle"></div>
       <h1 class="h">ماموریت این نقطه</h1>
       <p class="sub-p" id="tagCounter">تا ۴ مولفه انتخاب کن · ۰/۴</p>
+
+      <div style="position:relative;margin-bottom:6px;">
+        <input id="tagSearchInput" class="field" style="margin-bottom:0;" placeholder="جستجو یا افزودن مولفه‌ی جدید..." autocomplete="off" />
+        <div id="tagSuggestions" style="position:absolute;top:calc(100% + 4px);right:0;left:0;background:var(--paper);border:1px solid var(--paper-line);border-radius:8px;max-height:190px;overflow-y:auto;z-index:8;display:none;box-shadow:0 6px 16px rgba(0,0,0,.15);"></div>
+      </div>
+      <div id="selectedChipsRow" class="chips" style="margin-bottom:14px;"></div>
+
+      <p class="sub-p" style="margin-bottom:6px;">یا از مولفه‌های پیشنهادی انتخاب کن:</p>
       <div id="layersHost"></div>
       <textarea class="cap" id="captionInput" maxlength="100" placeholder="یک روایت کوتاه (اختیاری)..."></textarea>
       <div class="counter"><span id="capCount">0</span>/100</div>
@@ -182,6 +196,7 @@
   let spaceEntries = [];
   let mapMode = 'mine';
   let selectedTags = [];
+  let customTags = [];
   let pendingLatLng = null;
   let map, mineLayer, spaceLayer;
 
@@ -250,6 +265,39 @@
     } catch(e){ warnNetOnce(); personalEntries = personalEntries || []; }
   }
 
+  async function loadCustomTags(){
+    try {
+      const res = await fetch(`${SUPABASE_URL}/rest/v1/tags?select=label&order=label.asc`, {
+        headers: { 'apikey': SUPABASE_KEY, 'Authorization': `Bearer ${SUPABASE_KEY}` }
+      });
+      if (!res.ok) throw new Error('tags query failed: ' + res.status);
+      const rows = await res.json();
+      customTags = rows.map(r => r.label);
+    } catch(e){ warnNetOnce(); }
+  }
+
+  function allKnownTags(){
+    const builtin = LAYERS.flatMap(l => l.tags);
+    return [...new Set([...builtin, ...customTags])];
+  }
+
+  async function createCustomTag(label){
+    try {
+      const res = await fetch(`${SUPABASE_URL}/rest/v1/tags`, {
+        method: 'POST',
+        headers: {
+          'apikey': SUPABASE_KEY,
+          'Authorization': `Bearer ${SUPABASE_KEY}`,
+          'Content-Type': 'application/json',
+          'Prefer': 'return=minimal,resolution=ignore-duplicates'
+        },
+        body: JSON.stringify({ label })
+      });
+      if (!res.ok && res.status !== 409) throw new Error('tag insert failed: ' + res.status);
+    } catch(e){ warnNetOnce(); }
+    if (!customTags.includes(label)) customTags.push(label);
+  }
+
   // ---------- onboarding ----------
   async function init(){
     deviceId = getDeviceId();
@@ -270,6 +318,7 @@
     };
 
     await loadPersonalEntries();
+    await loadCustomTags();
     initMap();
     renderAtlas();
     renderLayersInSheet();
@@ -305,6 +354,7 @@
     window.addEventListener('orientationchange', () => setTimeout(() => map && map.invalidateSize(), 200));
 
     map.on('click', (e) => {
+      if (!nickname) { $('onboard').style.display = 'flex'; return; }
       pendingLatLng = e.latlng;
       openSheet();
     });
@@ -353,6 +403,37 @@
   // ---------- tag sheet ----------
   function myEntryCount(){ return personalEntries.length; }
 
+  function tagColor(tag){
+    for (const layer of LAYERS) { if (layer.tags.includes(tag)) return COLORS[layer.id]; }
+    return 'var(--custom)';
+  }
+
+  function toggleTag(tag){
+    if (selectedTags.includes(tag)) {
+      selectedTags = selectedTags.filter(t => t !== tag);
+    } else {
+      if (selectedTags.length >= 4) { toast('حداکثر ۴ مولفه'); return; }
+      selectedTags.push(tag);
+    }
+    renderLayersInSheet();
+    renderSelectedChips();
+    updateSubmitState();
+  }
+
+  function renderSelectedChips(){
+    const host = $('selectedChipsRow');
+    const customOnes = selectedTags.filter(t => !LAYERS.some(l => l.tags.includes(t)));
+    if (customOnes.length === 0) { host.innerHTML = ''; return; }
+    host.innerHTML = customOnes.map(t => `
+      <span class="selected-chip" style="background:${tagColor(t)}">
+        ${t} <button data-tag="${t}">×</button>
+      </span>
+    `).join('');
+    host.querySelectorAll('button[data-tag]').forEach(btn => {
+      btn.onclick = () => toggleTag(btn.dataset.tag);
+    });
+  }
+
   function renderLayersInSheet(){
     const host = $('layersHost');
     host.innerHTML = '';
@@ -372,19 +453,8 @@
         chip.className = 'chip';
         chip.textContent = tag;
         chip.dataset.tag = tag;
-        chip.dataset.color = COLORS[layer.id];
         if (locked) chip.classList.add('disabled');
-        chip.onclick = () => {
-          if (locked) return;
-          if (selectedTags.includes(tag)) {
-            selectedTags = selectedTags.filter(t => t !== tag);
-          } else {
-            if (selectedTags.length >= 4) { toast('حداکثر ۴ مولفه'); return; }
-            selectedTags.push(tag);
-          }
-          renderLayersInSheet();
-          updateSubmitState();
-        };
+        chip.onclick = () => { if (!locked) toggleTag(tag); };
         if (selectedTags.includes(tag)) {
           chip.classList.add('selected');
           chip.style.background = COLORS[layer.id];
@@ -404,12 +474,67 @@
     else { btn.className = 'btn-main disabled'; }
   }
 
+  function renderTagSuggestions(query){
+    const box = $('tagSuggestions');
+    const q = query.trim();
+    if (!q) { box.style.display = 'none'; box.innerHTML=''; return; }
+    const known = allKnownTags();
+    const matches = known.filter(t => t.includes(q) && !selectedTags.includes(t)).slice(0, 6);
+    const exactExists = known.some(t => t.toLowerCase() === q.toLowerCase());
+
+    let html = matches.map(t => `<div class="suggestion-item" data-tag="${t}">${t}</div>`).join('');
+    if (!exactExists) {
+      html += `<div class="suggestion-item add-new" data-newtag="${q}">➕ افزودن «${q}» به‌عنوان مولفه‌ی جدید</div>`;
+    }
+    if (!html) { box.style.display = 'none'; box.innerHTML=''; return; }
+    box.innerHTML = html;
+    box.style.display = 'block';
+
+    box.querySelectorAll('[data-tag]').forEach(el => {
+      el.onclick = () => {
+        toggleTag(el.dataset.tag);
+        $('tagSearchInput').value = '';
+        box.style.display = 'none';
+      };
+    });
+    const addEl = box.querySelector('[data-newtag]');
+    if (addEl) {
+      addEl.onclick = async () => {
+        const label = addEl.dataset.newtag;
+        if (selectedTags.length >= 4) { toast('حداکثر ۴ مولفه'); return; }
+        await createCustomTag(label);
+        selectedTags.push(label);
+        renderLayersInSheet();
+        renderSelectedChips();
+        updateSubmitState();
+        $('tagSearchInput').value = '';
+        box.style.display = 'none';
+        toast('مولفه‌ی جدید اضافه شد');
+      };
+    }
+  }
+
+  function bindTagSearch(){
+    const input = $('tagSearchInput');
+    input.addEventListener('input', () => renderTagSuggestions(input.value));
+    input.addEventListener('focus', () => renderTagSuggestions(input.value));
+    document.addEventListener('click', (e) => {
+      if (!e.target.closest('#tagSearchInput') && !e.target.closest('#tagSuggestions')) {
+        $('tagSuggestions').style.display = 'none';
+      }
+    });
+  }
+
   function openSheet(){
     selectedTags = [];
     $('captionInput').value = '';
     $('capCount').textContent = '0';
+    $('tagSearchInput').value = '';
+    $('tagSuggestions').style.display = 'none';
     renderLayersInSheet();
+    renderSelectedChips();
     updateSubmitState();
+    loadCustomTags();
     $('sheetOverlay').classList.add('show');
   }
   function closeSheet(){ $('sheetOverlay').classList.remove('show'); }
@@ -418,7 +543,9 @@
     $('captionInput').addEventListener('input', (e) => { $('capCount').textContent = e.target.value.length; });
     $('cancelEntry').onclick = closeSheet;
     $('sheetOverlay').addEventListener('click', (e) => { if (e.target.id === 'sheetOverlay') closeSheet(); });
+    bindTagSearch();
     $('fab').onclick = () => {
+      if (!nickname) { $('onboard').style.display = 'flex'; return; }
       pendingLatLng = map.getCenter();
       openSheet();
     };
