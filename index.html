@@ -58,6 +58,7 @@
   .suggestion-item { padding:9px 12px; font-size:13px; color:var(--text-dark); cursor:pointer; border-bottom:1px solid var(--paper-line); }
   .suggestion-item:last-child { border-bottom:none; }
   .suggestion-item.add-new { color:var(--rose-dim); font-weight:700; }
+  .tag-link { color:var(--rose-dim); text-decoration:underline dotted; cursor:pointer; }
 
   textarea.cap { width:100%; margin-top:6px; padding:10px; border-radius:8px; border:1px solid var(--paper-line); background:var(--paper-dim); color:var(--text-dark); font-family:'Vazirmatn',sans-serif; font-size:13px; height:56px; resize:none; outline:none; }
   .counter { font-family:'JetBrains Mono',monospace; font-size:10px; color:var(--text-muted); text-align:left; margin:4px 0 12px; }
@@ -152,21 +153,35 @@
   <div class="sheet-overlay" id="sheetOverlay">
     <div class="sheet">
       <div class="sheet-handle"></div>
-      <h1 class="h">ماموریت این نقطه</h1>
-      <p class="sub-p" id="tagCounter">تا ۴ مولفه انتخاب کن · ۰/۴</p>
+      <h1 class="h">ثبت یک تجربه</h1>
+      <p class="sub-p">چی دیدی، شنیدی یا حس کردی؟</p>
+      <textarea class="cap" id="captionInput" maxlength="220" placeholder="مثلاً: بوی نون تازه از یه نانوایی قدیمی..." style="height:84px;"></textarea>
+      <div class="counter"><span id="capCount">0</span>/220</div>
 
-      <div style="position:relative;margin-bottom:6px;">
-        <input id="tagSearchInput" class="field" style="margin-bottom:0;" placeholder="جستجو یا افزودن مولفه‌ی جدید..." autocomplete="off" />
+      <div id="textSuggestRow" style="display:none;margin-bottom:12px;">
+        <p class="sub-p" style="margin-bottom:6px;">تو متنت به این‌ها اشاره کردی — تگ بشن؟</p>
+        <div id="textSuggestChips" class="chips"></div>
+      </div>
+
+      <p class="sub-p" id="tagCounter" style="margin-bottom:6px;">تگ‌های این نقطه · ۰/۴</p>
+      <div id="selectedChipsRow" class="chips" style="margin-bottom:10px;"></div>
+
+      <div style="position:relative;margin-bottom:16px;">
+        <input id="tagSearchInput" class="field" style="margin-bottom:0;" placeholder="جستجو یا افزودن تگ دیگه..." autocomplete="off" />
         <div id="tagSuggestions" style="position:absolute;top:calc(100% + 4px);right:0;left:0;background:var(--paper);border:1px solid var(--paper-line);border-radius:8px;max-height:190px;overflow-y:auto;z-index:8;display:none;box-shadow:0 6px 16px rgba(0,0,0,.15);"></div>
       </div>
-      <div id="selectedChipsRow" class="chips" style="margin-bottom:14px;"></div>
 
-      <p class="sub-p" style="margin-bottom:6px;">یا از مولفه‌های پیشنهادی انتخاب کن:</p>
-      <div id="layersHost"></div>
-      <textarea class="cap" id="captionInput" maxlength="100" placeholder="یک روایت کوتاه (اختیاری)..."></textarea>
-      <div class="counter"><span id="capCount">0</span>/100</div>
       <button class="btn-main disabled" id="submitEntry">ثبت روی نقشه</button>
       <button class="btn-ghost" id="cancelEntry">انصراف</button>
+    </div>
+  </div>
+
+  <div class="view" id="view-tagpage">
+    <div class="scroll">
+      <button id="tagPageBack" class="btn-ghost" style="width:auto;padding:6px 14px;margin-bottom:14px;">→ بازگشت</button>
+      <h1 class="h" id="tagPageTitle">#</h1>
+      <p class="sub-p" id="tagPageCount"></p>
+      <div id="tagPageList"></div>
     </div>
   </div>
 
@@ -180,14 +195,7 @@
   const SUPABASE_URL = 'https://rbdpzdappocziinidiql.supabase.co';
   const SUPABASE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InJiZHB6ZGFwcG9jemlpbmlkaXFsIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODgwMDQzMTAsImV4cCI6MjEwMzU4MDMxMH0.WDZdzlATBS5mLR3Gu91rSqEW9nLQ46SmCN05m98ysyk';
 
-  const COLORS = { 1:'#B08D57', 2:'#4F7268', 3:'#B5675C', 4:'#8C4E45', 5:'#22343A' };
-  const LAYERS = [
-    { id:1, name:'حسی', tags:['رنگ','بو','صدا','نور و سایه','بافت سطوح'], unlockAt:0 },
-    { id:2, name:'عناصر شهر', tags:['ساختمان‌ها','خودروها','آدم‌ها','بیلبورد و تابلو','ویترین مغازه‌ها'], unlockAt:0 },
-    { id:3, name:'فضایی-عملکردی', tags:['فضای عمومی','فضای رهاشده','فضای غیررسمی','بازسازی‌شده'], unlockAt:20 },
-    { id:4, name:'عاطفی', tags:['ترس','شادی','دلتنگی','آرامش','غربت','شگفتی'], unlockAt:0 },
-    { id:5, name:'تأملی', tags:['حافظه جمعی','فضای گذرا','لایه‌های زمانی'], unlockAt:40 },
-  ];
+  const COLORS = { custom: '#6E5C46' };
   const TEHRAN = [35.7219, 51.3347];
   let nickname = null;
   let deviceId = null;
@@ -198,11 +206,14 @@
   let selectedTags = [];
   let customTags = [];
   let pendingLatLng = null;
+  let previousViewId = 'view-map';
   let map, mineLayer, spaceLayer;
 
   const $ = (id) => document.getElementById(id);
   function toast(msg){ const t=$('toast'); t.textContent=msg; t.classList.add('show'); setTimeout(()=>t.classList.remove('show'), 1800); }
   function toFa(n){ return String(n).replace(/[0-9]/g, d => '۰۱۲۳۴۵۶۷۸۹'[d]); }
+  function escapeHtml(s){ return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+  function escapeRegex(s){ return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
 
   let netWarned = false;
   function warnNetOnce(){
@@ -277,8 +288,76 @@
   }
 
   function allKnownTags(){
-    const builtin = LAYERS.flatMap(l => l.tags);
-    return [...new Set([...builtin, ...customTags])];
+    return [...new Set(customTags)];
+  }
+
+  function linkifyCaption(text){
+    const tags = allKnownTags().filter(t => t && text.includes(t));
+    if (!tags.length) return escapeHtml(text);
+    tags.sort((a,b) => b.length - a.length);
+    const re = new RegExp('(' + tags.map(escapeRegex).join('|') + ')', 'g');
+    return text.split(re).map(part => {
+      if (tags.includes(part)) {
+        return `<span class="tag-link" data-tag="${escapeHtml(part)}">${escapeHtml(part)}</span>`;
+      }
+      return escapeHtml(part);
+    }).join('');
+  }
+
+  function renderEntryCard(e){
+    return `
+      <div class="entry">
+        <div class="rail"></div>
+        <div class="pin"></div>
+        <div class="meta">${e.date} · ${e.time}${e.nickname ? ' · ' + escapeHtml(e.nickname) : ''}</div>
+        <div class="place">${e.lat.toFixed(3)}N ${e.lng.toFixed(3)}E</div>
+        <div class="tagrow">${e.tags.map(t => `<span class="tag-pill" data-tag="${escapeHtml(t)}">${escapeHtml(t)}</span>`).join('')}</div>
+        <div class="caption-text">${linkifyCaption(e.caption)}</div>
+      </div>
+    `;
+  }
+
+  function getActiveViewId(){
+    const el = document.querySelector('.view.active');
+    return el ? el.id : 'view-map';
+  }
+
+  function openTagPage(tag){
+    const current = getActiveViewId();
+    if (current !== 'view-tagpage') previousViewId = current;
+    document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
+    $('view-tagpage').classList.add('active');
+    $('tagPageTitle').textContent = '# ' + tag;
+    $('tagPageCount').textContent = '';
+    $('tagPageList').innerHTML = '<div class="empty">در حال بارگذاری...</div>';
+    loadTagPage(tag);
+  }
+
+  async function loadTagPage(tag){
+    try {
+      const value = 'cs.{' + tag + '}';
+      const rows = await sbQuery(`tags=${encodeURIComponent(value)}&order=created_at.desc&limit=200`);
+      const entries = rows.map(mapRow);
+      $('tagPageCount').textContent = `${toFa(entries.length)} ثبت در سراسر شهر با این تگ`;
+      $('tagPageList').innerHTML = entries.length
+        ? entries.map(renderEntryCard).join('')
+        : '<div class="empty">هنوز کسی این تگ رو ثبت نکرده.</div>';
+    } catch(e){
+      warnNetOnce();
+      $('tagPageList').innerHTML = '<div class="empty">خطا در بارگذاری</div>';
+    }
+  }
+
+  function bindTagPage(){
+    $('tagPageBack').onclick = () => {
+      document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
+      $(previousViewId).classList.add('active');
+      if (previousViewId === 'view-map') setTimeout(() => map && map.invalidateSize(), 50);
+    };
+    document.addEventListener('click', (e) => {
+      const el = e.target.closest('.tag-link, .tag-pill[data-tag]');
+      if (el && el.dataset.tag) openTagPage(el.dataset.tag);
+    });
   }
 
   async function createCustomTag(label){
@@ -321,11 +400,11 @@
     await loadCustomTags();
     initMap();
     renderAtlas();
-    renderLayersInSheet();
     bindNav();
     bindMapMode();
     bindSheet();
     bindSpace();
+    bindTagPage();
     renderMineMarkers();
   }
 
@@ -368,12 +447,12 @@
     const m = L.circleMarker([entry.lat, entry.lng], {
       radius: 7, color: '#EFE7D8', weight: 2, fillColor: color, fillOpacity: 1
     });
-    const tagsHtml = entry.tags.map(t => `<span style="font-size:10px;background:#E3D8C1;padding:2px 6px;border-radius:99px;margin-left:4px;">${t}</span>`).join('');
+    const tagsHtml = entry.tags.map(t => `<span class="tag-pill" data-tag="${escapeHtml(t)}" style="font-size:10px;background:#E3D8C1;padding:2px 6px;border-radius:99px;margin-left:4px;cursor:pointer;">${escapeHtml(t)}</span>`).join('');
     m.bindPopup(`
       <div style="font-family:Vazirmatn,sans-serif;min-width:150px;">
-        <div style="font-size:10px;font-family:'JetBrains Mono',monospace;color:#6B6153;margin-bottom:4px;">${entry.date} · ${entry.nickname||''}</div>
+        <div style="font-size:10px;font-family:'JetBrains Mono',monospace;color:#6B6153;margin-bottom:4px;">${entry.date} · ${escapeHtml(entry.nickname||'')}</div>
         <div style="display:flex;flex-wrap:wrap;margin-bottom:4px;">${tagsHtml}</div>
-        <div style="font-size:12px;color:#241F16;">${entry.caption||''}</div>
+        <div style="font-size:12px;color:#241F16;">${linkifyCaption(entry.caption)}</div>
       </div>
     `);
     return m;
@@ -401,92 +480,62 @@
   }
 
   // ---------- tag sheet ----------
-  function myEntryCount(){ return personalEntries.length; }
-
-  function tagColor(tag){
-    for (const layer of LAYERS) { if (layer.tags.includes(tag)) return COLORS[layer.id]; }
-    return 'var(--custom)';
-  }
-
   function toggleTag(tag){
     if (selectedTags.includes(tag)) {
       selectedTags = selectedTags.filter(t => t !== tag);
     } else {
-      if (selectedTags.length >= 4) { toast('حداکثر ۴ مولفه'); return; }
+      if (selectedTags.length >= 4) { toast('حداکثر ۴ تگ'); return; }
       selectedTags.push(tag);
     }
-    renderLayersInSheet();
     renderSelectedChips();
     updateSubmitState();
+    scanCaptionForTags($('captionInput').value);
   }
 
   function renderSelectedChips(){
     const host = $('selectedChipsRow');
-    const customOnes = selectedTags.filter(t => !LAYERS.some(l => l.tags.includes(t)));
-    if (customOnes.length === 0) { host.innerHTML = ''; return; }
-    host.innerHTML = customOnes.map(t => `
-      <span class="selected-chip" style="background:${tagColor(t)}">
-        ${t} <button data-tag="${t}">×</button>
-      </span>
-    `).join('');
-    host.querySelectorAll('button[data-tag]').forEach(btn => {
-      btn.onclick = () => toggleTag(btn.dataset.tag);
-    });
+    host.innerHTML = selectedTags.length
+      ? selectedTags.map(t => `
+          <span class="selected-chip" style="background:var(--custom)">
+            ${escapeHtml(t)} <button data-tag="${escapeHtml(t)}">×</button>
+          </span>
+        `).join('')
+      : `<span class="sub-p" style="margin:0;">هنوز تگی انتخاب نشده</span>`;
+    host.querySelectorAll('button[data-tag]').forEach(btn => { btn.onclick = () => toggleTag(btn.dataset.tag); });
+    $('tagCounter').textContent = `تگ‌های این نقطه · ${toFa(selectedTags.length)}/۴`;
   }
 
-  function renderLayersInSheet(){
-    const host = $('layersHost');
-    host.innerHTML = '';
-    LAYERS.forEach(layer => {
-      const locked = myEntryCount() < layer.unlockAt;
-      const block = document.createElement('div');
-      block.className = 'layer-block';
-      const head = document.createElement('div');
-      head.className = 'layer-head';
-      head.innerHTML = `<span class="dot" style="background:${COLORS[layer.id]}"></span><span class="layer-name">${layer.name}</span>` +
-        (locked ? `<span class="lock-note">🔒 بعد از ${toFa(layer.unlockAt)} ثبت باز می‌شود</span>` : '');
-      block.appendChild(head);
-      const chips = document.createElement('div');
-      chips.className = 'chips';
-      layer.tags.forEach(tag => {
-        const chip = document.createElement('button');
-        chip.className = 'chip';
-        chip.textContent = tag;
-        chip.dataset.tag = tag;
-        if (locked) chip.classList.add('disabled');
-        chip.onclick = () => { if (!locked) toggleTag(tag); };
-        if (selectedTags.includes(tag)) {
-          chip.classList.add('selected');
-          chip.style.background = COLORS[layer.id];
-          chip.style.borderColor = COLORS[layer.id];
-        }
-        chips.appendChild(chip);
-      });
-      block.appendChild(chips);
-      host.appendChild(block);
-    });
-    $('tagCounter').textContent = `تا ۴ مولفه انتخاب کن · ${toFa(selectedTags.length)}/۴`;
+  let scanTimer = null;
+  function scanCaptionForTags(text){
+    const known = allKnownTags();
+    const found = known.filter(t => t && text.includes(t) && !selectedTags.includes(t));
+    const row = $('textSuggestRow');
+    const host = $('textSuggestChips');
+    if (!found.length) { row.style.display = 'none'; host.innerHTML = ''; return; }
+    row.style.display = 'block';
+    host.innerHTML = found.slice(0, 6).map(t => `<button class="chip" data-tag="${escapeHtml(t)}">+ ${escapeHtml(t)}</button>`).join('');
+    host.querySelectorAll('button[data-tag]').forEach(btn => { btn.onclick = () => toggleTag(btn.dataset.tag); });
   }
 
   function updateSubmitState(){
     const btn = $('submitEntry');
-    if (selectedTags.length > 0) { btn.className = 'btn-main enabled'; }
-    else { btn.className = 'btn-main disabled'; }
+    const capOk = $('captionInput').value.trim().length > 0;
+    btn.className = capOk ? 'btn-main enabled' : 'btn-main disabled';
   }
 
   function renderTagSuggestions(query){
     const box = $('tagSuggestions');
     const q = query.trim();
-    if (!q) { box.style.display = 'none'; box.innerHTML=''; return; }
+    if (!q) { box.style.display = 'none'; box.innerHTML = ''; return; }
     const known = allKnownTags();
     const matches = known.filter(t => t.includes(q) && !selectedTags.includes(t)).slice(0, 6);
     const exactExists = known.some(t => t.toLowerCase() === q.toLowerCase());
 
-    let html = matches.map(t => `<div class="suggestion-item" data-tag="${t}">${t}</div>`).join('');
+    let html = matches.map(t => `<div class="suggestion-item" data-tag="${escapeHtml(t)}">${escapeHtml(t)}</div>`).join('');
     if (!exactExists) {
-      html += `<div class="suggestion-item add-new" data-newtag="${q}">➕ افزودن «${q}» به‌عنوان مولفه‌ی جدید</div>`;
+      html += `<div class="suggestion-item add-new" data-newtag="${escapeHtml(q)}">➕ افزودن «${escapeHtml(q)}» به‌عنوان تگ جدید</div>`;
     }
-    if (!html) { box.style.display = 'none'; box.innerHTML=''; return; }
+    if (!html) { box.style.display = 'none'; box.innerHTML = ''; return; }
     box.innerHTML = html;
     box.style.display = 'block';
 
@@ -501,15 +550,15 @@
     if (addEl) {
       addEl.onclick = async () => {
         const label = addEl.dataset.newtag;
-        if (selectedTags.length >= 4) { toast('حداکثر ۴ مولفه'); return; }
+        if (selectedTags.length >= 4) { toast('حداکثر ۴ تگ'); return; }
         await createCustomTag(label);
         selectedTags.push(label);
-        renderLayersInSheet();
         renderSelectedChips();
         updateSubmitState();
+        scanCaptionForTags($('captionInput').value);
         $('tagSearchInput').value = '';
         box.style.display = 'none';
-        toast('مولفه‌ی جدید اضافه شد');
+        toast('تگ جدید اضافه شد');
       };
     }
   }
@@ -531,7 +580,7 @@
     $('capCount').textContent = '0';
     $('tagSearchInput').value = '';
     $('tagSuggestions').style.display = 'none';
-    renderLayersInSheet();
+    $('textSuggestRow').style.display = 'none';
     renderSelectedChips();
     updateSubmitState();
     loadCustomTags();
@@ -540,7 +589,12 @@
   function closeSheet(){ $('sheetOverlay').classList.remove('show'); }
 
   function bindSheet(){
-    $('captionInput').addEventListener('input', (e) => { $('capCount').textContent = e.target.value.length; });
+    $('captionInput').addEventListener('input', (e) => {
+      $('capCount').textContent = e.target.value.length;
+      updateSubmitState();
+      clearTimeout(scanTimer);
+      scanTimer = setTimeout(() => scanCaptionForTags(e.target.value), 500);
+    });
     $('cancelEntry').onclick = closeSheet;
     $('sheetOverlay').addEventListener('click', (e) => { if (e.target.id === 'sheetOverlay') closeSheet(); });
     bindTagSearch();
@@ -550,7 +604,8 @@
       openSheet();
     };
     $('submitEntry').onclick = async () => {
-      if (selectedTags.length === 0 || !pendingLatLng) return;
+      const captionVal = $('captionInput').value.trim();
+      if (!captionVal || !pendingLatLng) return;
       if (!nickname) { toast('اول یه اسم انتخاب کن'); $('onboard').style.display='flex'; return; }
 
       const row = {
@@ -593,20 +648,9 @@
   function renderAtlas(){
     $('atlasCount').textContent = `${toFa(personalEntries.length)} تجربه ثبت‌شده`;
     const list = $('atlasList');
-    if (personalEntries.length === 0) {
-      list.innerHTML = `<div class="empty">هنوز چیزی ثبت نکردی. از تب نقشه شروع کن.</div>`;
-      return;
-    }
-    list.innerHTML = personalEntries.map(e => `
-      <div class="entry">
-        <div class="rail"></div>
-        <div class="pin"></div>
-        <div class="meta">${e.date} · ${e.time}</div>
-        <div class="place">${e.lat.toFixed(3)}N ${e.lng.toFixed(3)}E</div>
-        <div class="tagrow">${e.tags.map(t => `<span class="tag-pill">${t}</span>`).join('')}</div>
-        <div class="caption-text">${e.caption}</div>
-      </div>
-    `).join('');
+    list.innerHTML = personalEntries.length
+      ? personalEntries.map(renderEntryCard).join('')
+      : `<div class="empty">هنوز چیزی ثبت نکردی. از تب نقشه شروع کن.</div>`;
   }
 
   // ---------- space ----------
@@ -650,7 +694,7 @@
       ${shared.length ? `
       <div class="stat-card">
         <div class="stat-label" style="margin-bottom:8px;">اشتراکات موضوعی این فضا با تو</div>
-        <div class="tagrow">${shared.map(t=>`<span class="tag-pill">${t}</span>`).join('')}</div>
+        <div class="tagrow">${shared.map(t=>`<span class="tag-pill" data-tag="${escapeHtml(t)}">${escapeHtml(t)}</span>`).join('')}</div>
       </div>` : ''}
       <p class="sub-p" style="margin-top:14px;">اعضا: ${members.join('، ') || '—'}</p>
     `;
