@@ -1,0 +1,549 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.css" />
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;500;700;800&family=JetBrains+Mono:wght@400;500&display=swap');
+
+  :root {
+    --ink: #182226;
+    --ink-soft: #22343A;
+    --teal-dim: #3A5850;
+    --paper: #EFE7D8;
+    --paper-dim: #E3D8C1;
+    --paper-line: #CBBFA0;
+    --brass: #B08D57;
+    --teal: #4F7268;
+    --rose: #B5675C;
+    --rose-dim: #8C4E45;
+    --text-dark: #241F16;
+    --text-muted: #6B6153;
+    --text-on-ink: #EFE7D8;
+    --text-on-ink-muted: #9FAAA8;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin:0; padding:0; height:100%; font-family:'Vazirmatn',sans-serif; background:var(--paper); }
+  #app { max-width: 480px; margin: 0 auto; height: 100vh; height: 100dvh; display:flex; flex-direction:column; position:relative; background:var(--paper); overflow:hidden; }
+  .topbar { background:var(--ink); color:var(--paper); padding:10px 14px; display:flex; align-items:center; justify-content:space-between; z-index:20; }
+  .topbar .title { font-weight:800; font-size:14px; }
+  .topbar .sub { font-family:'JetBrains Mono',monospace; font-size:10px; color:var(--text-on-ink-muted); }
+  .view { flex:1; min-height:0; position:relative; display:none; }
+  .view.active { display:block; }
+  #map { width:100%; height:100%; touch-action:none; }
+  .mode-toggle { position:absolute; top:10px; left:10px; z-index:15; background:var(--ink); border-radius:999px; display:flex; padding:3px; gap:2px; box-shadow:0 2px 8px rgba(0,0,0,.3); }
+  .mode-toggle button { border:none; background:transparent; color:var(--text-on-ink-muted); font-family:'Vazirmatn',sans-serif; font-size:11px; padding:6px 10px; border-radius:999px; cursor:pointer; }
+  .mode-toggle button.active { background:var(--rose); color:var(--paper); font-weight:700; }
+  .fab { position:absolute; bottom:16px; right:16px; z-index:15; width:52px; height:52px; border-radius:50%; background:var(--rose); color:var(--paper); border:none; font-size:26px; box-shadow:0 4px 12px rgba(0,0,0,.35); cursor:pointer; }
+  .hint { position:absolute; bottom:20px; right:80px; left:16px; z-index:15; background:var(--ink); color:var(--paper); font-size:11px; padding:8px 12px; border-radius:8px; opacity:.92; display:none; }
+  .hint.show { display:block; }
+
+  .scroll { flex:1; min-height:0; overflow-y:auto; padding:16px 16px 90px; }
+  h1.h { font-size:16px; font-weight:800; color:var(--text-dark); margin:0 0 2px; }
+  p.sub-p { font-size:11px; color:var(--text-muted); margin:0 0 16px; }
+
+  .layer-block { margin-bottom:16px; }
+  .layer-head { display:flex; align-items:center; gap:6px; margin-bottom:6px; }
+  .dot { width:8px; height:8px; border-radius:50%; flex-shrink:0; }
+  .layer-name { font-size:11px; color:var(--text-muted); letter-spacing:.02em; }
+  .lock-note { font-family:'JetBrains Mono',monospace; font-size:10px; color:var(--text-muted); margin-right:auto; }
+  .chips { display:flex; flex-wrap:wrap; gap:6px; }
+  .chip { font-size:12.5px; padding:6px 12px; border-radius:999px; border:1px solid var(--paper-line); background:transparent; color:var(--text-dark); cursor:pointer; }
+  .chip.selected { color:var(--paper); font-weight:700; }
+  .chip.disabled { opacity:.5; cursor:not-allowed; }
+
+  textarea.cap { width:100%; margin-top:6px; padding:10px; border-radius:8px; border:1px solid var(--paper-line); background:var(--paper-dim); color:var(--text-dark); font-family:'Vazirmatn',sans-serif; font-size:13px; height:56px; resize:none; outline:none; }
+  .counter { font-family:'JetBrains Mono',monospace; font-size:10px; color:var(--text-muted); text-align:left; margin:4px 0 12px; }
+  .btn-main { width:100%; padding:12px; border-radius:8px; border:none; font-family:'Vazirmatn',sans-serif; font-weight:700; font-size:13px; cursor:pointer; }
+  .btn-main.enabled { background:var(--ink); color:var(--paper); }
+  .btn-main.disabled { background:var(--paper-line); color:var(--text-muted); cursor:not-allowed; }
+  .btn-ghost { width:100%; padding:10px; border-radius:8px; border:1px solid var(--paper-line); background:transparent; color:var(--text-muted); font-family:'Vazirmatn',sans-serif; font-size:12px; cursor:pointer; margin-top:8px; }
+
+  .entry { position:relative; padding-right:22px; margin-bottom:18px; }
+  .rail { position:absolute; top:2px; bottom:-14px; right:5px; width:1px; background:var(--paper-line); }
+  .entry .pin { position:absolute; right:0; top:3px; width:10px; height:10px; border-radius:50%; background:var(--rose); border:2px solid var(--paper); box-shadow:0 0 0 1px var(--paper-line); }
+  .meta { font-family:'JetBrains Mono',monospace; font-size:10.5px; color:var(--text-muted); margin-bottom:3px; }
+  .place { font-size:13px; font-weight:700; color:var(--text-dark); margin-bottom:5px; }
+  .tagrow { display:flex; flex-wrap:wrap; gap:5px; margin-bottom:5px; }
+  .tag-pill { font-size:10.5px; padding:2px 8px; border-radius:999px; background:var(--paper-dim); color:var(--text-dark); }
+  .caption-text { font-size:13px; color:var(--text-muted); line-height:1.6; }
+  .empty { text-align:center; color:var(--text-muted); font-size:12px; padding:40px 20px; }
+
+  .field { width:100%; padding:10px 12px; border-radius:8px; border:1px solid var(--paper-line); background:var(--paper-dim); color:var(--text-dark); font-family:'Vazirmatn',sans-serif; font-size:13px; outline:none; margin-bottom:10px; }
+  .stat-card { background:var(--paper-dim); border-radius:10px; padding:14px; margin-bottom:12px; }
+  .stat-num { font-family:'JetBrains Mono',monospace; font-size:20px; font-weight:700; color:var(--text-dark); }
+  .stat-label { font-size:11px; color:var(--text-muted); margin-top:2px; }
+  .member { font-size:12px; color:var(--text-dark); padding:6px 0; border-bottom:1px dashed var(--paper-line); }
+
+  .bottomnav { display:flex; background:var(--ink); border-top:1px solid var(--teal-dim); z-index:20; }
+  .bottomnav button { flex:1; padding:11px 0; background:transparent; border:none; color:var(--text-on-ink-muted); font-family:'Vazirmatn',sans-serif; font-size:12px; cursor:pointer; border-bottom:2px solid transparent; }
+  .bottomnav button.active { color:var(--paper); font-weight:700; border-bottom-color:var(--rose); }
+
+  .sheet-overlay { position:absolute; inset:0; background:rgba(15,21,23,.55); z-index:30; display:none; }
+  .sheet-overlay.show { display:block; }
+  .sheet { position:absolute; left:0; right:0; bottom:0; max-height:82%; background:var(--paper); border-radius:16px 16px 0 0; padding:16px 16px 20px; overflow-y:auto; }
+  .sheet-handle { width:36px; height:4px; background:var(--paper-line); border-radius:99px; margin:0 auto 12px; }
+
+  .onboard-overlay { position:absolute; inset:0; background:var(--ink); z-index:50; display:flex; flex-direction:column; align-items:center; justify-content:center; padding:24px; text-align:center; }
+  .onboard-overlay h2 { color:var(--paper); font-size:18px; margin-bottom:6px; }
+  .onboard-overlay p { color:var(--text-on-ink-muted); font-size:12px; margin-bottom:20px; line-height:1.7; }
+  .onboard-overlay input { width:100%; max-width:260px; padding:11px; border-radius:8px; border:none; margin-bottom:12px; font-family:'Vazirmatn',sans-serif; text-align:center; }
+  .onboard-overlay button { width:100%; max-width:260px; padding:11px; border-radius:8px; border:none; background:var(--rose); color:var(--paper); font-family:'Vazirmatn',sans-serif; font-weight:700; cursor:pointer; }
+  .toast { position:absolute; top:56px; left:50%; transform:translateX(-50%); background:var(--ink); color:var(--paper); font-size:12px; padding:8px 16px; border-radius:999px; z-index:40; opacity:0; transition:opacity .25s; pointer-events:none; }
+  .toast.show { opacity:1; }
+</style>
+</head>
+<body>
+<div id="app">
+
+  <div class="onboard-overlay" id="onboard">
+    <h2>اطلس تجربه‌ی شهر</h2>
+    <p>یه اسم کوتاه انتخاب کن. این اسم روی ثبت‌هایی که با فضای مشترک به اشتراک می‌ذاری دیده می‌شه.</p>
+    <input id="nickInput" placeholder="مثلاً: احسان" maxlength="20" />
+    <button id="nickBtn">شروع</button>
+  </div>
+
+  <div class="topbar">
+    <span class="title">اطلس تجربه‌ی شهر</span>
+    <span class="sub" id="nickLabel">نمونه‌ی اولیه</span>
+  </div>
+
+  <div class="view active" id="view-map">
+    <div id="map"></div>
+    <div class="mode-toggle">
+      <button id="modeMine" class="active">فقط من</button>
+      <button id="modeSpace">فضا</button>
+    </div>
+    <div class="hint" id="mapHint">برای ثبت تجربه، روی نقطه‌ای از نقشه ضربه بزن</div>
+    <button class="fab" id="fab">+</button>
+  </div>
+
+  <div class="view" id="view-atlas">
+    <div class="scroll">
+      <h1 class="h">اطلس من</h1>
+      <p class="sub-p" id="atlasCount">۰ تجربه ثبت‌شده</p>
+      <div id="atlasList"></div>
+    </div>
+  </div>
+
+  <div class="view" id="view-space">
+    <div class="scroll">
+      <h1 class="h">فضای مشترک</h1>
+      <p class="sub-p">یه کد بساز یا کد یه فضای موجود رو وارد کن تا با دوستات به اشتراک بذاری</p>
+      <input class="field" id="spaceInput" placeholder="کد فضا (مثلاً: rah-1404)" />
+      <button class="btn-main enabled" id="spaceJoinBtn">ساخت / پیوستن</button>
+      <div id="spaceInfo" style="margin-top:18px;"></div>
+    </div>
+  </div>
+
+  <div class="bottomnav">
+    <button class="active" data-tab="map">نقشه</button>
+    <button data-tab="atlas">اطلس من</button>
+    <button data-tab="space">فضا</button>
+  </div>
+
+  <div class="sheet-overlay" id="sheetOverlay">
+    <div class="sheet">
+      <div class="sheet-handle"></div>
+      <h1 class="h">ماموریت این نقطه</h1>
+      <p class="sub-p" id="tagCounter">تا ۴ مولفه انتخاب کن · ۰/۴</p>
+      <div id="layersHost"></div>
+      <textarea class="cap" id="captionInput" maxlength="100" placeholder="یک روایت کوتاه (اختیاری)..."></textarea>
+      <div class="counter"><span id="capCount">0</span>/100</div>
+      <button class="btn-main disabled" id="submitEntry">ثبت روی نقشه</button>
+      <button class="btn-ghost" id="cancelEntry">انصراف</button>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js"></script>
+<script>
+(function(){
+  // ---------- Supabase config ----------
+  const SUPABASE_URL = 'https://rbdpzdappocziinidiql.supabase.co';
+  const SUPABASE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InJiZHB6ZGFwcG9jemlpbmlkaXFsIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODgwMDQzMTAsImV4cCI6MjEwMzU4MDMxMH0.WDZdzlATBS5mLR3Gu91rSqEW9nLQ46SmCN05m98ysyk';
+
+  const COLORS = { 1:'#B08D57', 2:'#4F7268', 3:'#B5675C', 4:'#8C4E45', 5:'#22343A' };
+  const LAYERS = [
+    { id:1, name:'حسی', tags:['رنگ','بو','صدا','نور و سایه','بافت سطوح'], unlockAt:0 },
+    { id:2, name:'عناصر شهر', tags:['ساختمان‌ها','خودروها','آدم‌ها','بیلبورد و تابلو','ویترین مغازه‌ها'], unlockAt:0 },
+    { id:3, name:'فضایی-عملکردی', tags:['فضای عمومی','فضای رهاشده','فضای غیررسمی','بازسازی‌شده'], unlockAt:20 },
+    { id:4, name:'عاطفی', tags:['ترس','شادی','دلتنگی','آرامش','غربت','شگفتی'], unlockAt:0 },
+    { id:5, name:'تأملی', tags:['حافظه جمعی','فضای گذرا','لایه‌های زمانی'], unlockAt:40 },
+  ];
+  const TEHRAN = [35.7219, 51.3347];
+  let nickname = null;
+  let deviceId = null;
+  let personalEntries = [];
+  let spaceCode = null;
+  let spaceEntries = [];
+  let mapMode = 'mine';
+  let selectedTags = [];
+  let pendingLatLng = null;
+  let map, mineLayer, spaceLayer;
+
+  const $ = (id) => document.getElementById(id);
+  function toast(msg){ const t=$('toast'); t.textContent=msg; t.classList.add('show'); setTimeout(()=>t.classList.remove('show'), 1800); }
+  function toFa(n){ return String(n).replace(/[0-9]/g, d => '۰۱۲۳۴۵۶۷۸۹'[d]); }
+
+  let netWarned = false;
+  function warnNetOnce(){
+    if (netWarned) return;
+    netWarned = true;
+    toast('اتصال به دیتابیس برقرار نشد؛ فعلاً فقط در همین جلسه کار می‌کنه');
+  }
+
+  // ---------- local device identity (safe here — this is a normal hosted page, not a Claude artifact) ----------
+  function getDeviceId(){
+    let id = localStorage.getItem('atlas_device_id');
+    if (!id) {
+      id = (crypto.randomUUID ? crypto.randomUUID() : 'd-' + Date.now() + '-' + Math.random().toString(16).slice(2));
+      localStorage.setItem('atlas_device_id', id);
+    }
+    return id;
+  }
+
+  // ---------- Supabase REST helpers ----------
+  async function sbInsert(row){
+    const res = await fetch(`${SUPABASE_URL}/rest/v1/entries`, {
+      method: 'POST',
+      headers: {
+        'apikey': SUPABASE_KEY,
+        'Authorization': `Bearer ${SUPABASE_KEY}`,
+        'Content-Type': 'application/json',
+        'Prefer': 'return=representation'
+      },
+      body: JSON.stringify(row)
+    });
+    if (!res.ok) throw new Error('insert failed: ' + res.status + ' ' + (await res.text()));
+    const data = await res.json();
+    return data[0];
+  }
+  async function sbQuery(qs){
+    const res = await fetch(`${SUPABASE_URL}/rest/v1/entries?${qs}`, {
+      headers: { 'apikey': SUPABASE_KEY, 'Authorization': `Bearer ${SUPABASE_KEY}` }
+    });
+    if (!res.ok) throw new Error('query failed: ' + res.status + ' ' + (await res.text()));
+    return res.json();
+  }
+  function mapRow(row){
+    const d = new Date(row.created_at);
+    return {
+      id: row.id,
+      nickname: row.nickname,
+      date: d.toLocaleDateString('fa-IR'),
+      time: d.toLocaleTimeString('fa-IR', { hour:'2-digit', minute:'2-digit' }),
+      lat: row.lat,
+      lng: row.lng,
+      tags: row.tags || [],
+      caption: row.caption || 'بدون روایت',
+    };
+  }
+
+  async function loadPersonalEntries(){
+    try {
+      const rows = await sbQuery(`device_id=eq.${encodeURIComponent(deviceId)}&order=created_at.desc`);
+      personalEntries = rows.map(mapRow);
+    } catch(e){ warnNetOnce(); personalEntries = personalEntries || []; }
+  }
+
+  // ---------- onboarding ----------
+  async function init(){
+    deviceId = getDeviceId();
+    nickname = localStorage.getItem('atlas_nickname');
+    if (nickname) {
+      $('onboard').style.display = 'none';
+      $('nickLabel').textContent = nickname;
+    } else {
+      $('onboard').style.display = 'flex';
+    }
+    $('nickBtn').onclick = async () => {
+      const v = $('nickInput').value.trim();
+      if (!v) return;
+      nickname = v;
+      localStorage.setItem('atlas_nickname', nickname);
+      $('onboard').style.display = 'none';
+      $('nickLabel').textContent = nickname;
+    };
+
+    await loadPersonalEntries();
+    initMap();
+    renderAtlas();
+    renderLayersInSheet();
+    bindNav();
+    bindMapMode();
+    bindSheet();
+    bindSpace();
+    renderMineMarkers();
+  }
+
+  // ---------- map ----------
+  function initMap(){
+    map = L.map('map', {
+      zoomControl:false,
+      dragging:true,
+      touchZoom:true,
+      scrollWheelZoom:true,
+      tap:true
+    }).setView(TEHRAN, 13);
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      attribution: '&copy; OpenStreetMap contributors',
+      maxZoom: 19
+    }).addTo(map);
+    L.control.zoom({ position:'bottomleft' }).addTo(map);
+    mineLayer = L.layerGroup().addTo(map);
+    spaceLayer = L.layerGroup();
+
+    // Leaflet needs a correct container size to compute drag/zoom bounds.
+    // The container's real size can settle a moment after first paint
+    // (webview chrome, fonts, flex layout), so re-check a few times.
+    [0, 150, 400, 900].forEach(ms => setTimeout(() => map && map.invalidateSize(), ms));
+    window.addEventListener('resize', () => map && map.invalidateSize());
+    window.addEventListener('orientationchange', () => setTimeout(() => map && map.invalidateSize(), 200));
+
+    map.on('click', (e) => {
+      pendingLatLng = e.latlng;
+      openSheet();
+    });
+
+    let hintShown = false;
+    setTimeout(() => { if(!hintShown){ $('mapHint').classList.add('show'); } }, 600);
+    map.on('click', () => { $('mapHint').classList.remove('show'); hintShown = true; });
+  }
+
+  function makeMarker(entry, color){
+    const m = L.circleMarker([entry.lat, entry.lng], {
+      radius: 7, color: '#EFE7D8', weight: 2, fillColor: color, fillOpacity: 1
+    });
+    const tagsHtml = entry.tags.map(t => `<span style="font-size:10px;background:#E3D8C1;padding:2px 6px;border-radius:99px;margin-left:4px;">${t}</span>`).join('');
+    m.bindPopup(`
+      <div style="font-family:Vazirmatn,sans-serif;min-width:150px;">
+        <div style="font-size:10px;font-family:'JetBrains Mono',monospace;color:#6B6153;margin-bottom:4px;">${entry.date} · ${entry.nickname||''}</div>
+        <div style="display:flex;flex-wrap:wrap;margin-bottom:4px;">${tagsHtml}</div>
+        <div style="font-size:12px;color:#241F16;">${entry.caption||''}</div>
+      </div>
+    `);
+    return m;
+  }
+
+  function renderMineMarkers(){
+    mineLayer.clearLayers();
+    personalEntries.forEach(e => makeMarker(e, '#B5675C').addTo(mineLayer));
+  }
+  function renderSpaceMarkers(){
+    spaceLayer.clearLayers();
+    spaceEntries.forEach(e => makeMarker(e, e.nickname === nickname ? '#B5675C' : '#4F7268').addTo(spaceLayer));
+  }
+
+  function bindMapMode(){
+    $('modeMine').onclick = () => {
+      $('modeMine').classList.add('active'); $('modeSpace').classList.remove('active');
+      map.removeLayer(spaceLayer); mineLayer.addTo(map); mapMode = 'mine';
+    };
+    $('modeSpace').onclick = () => {
+      if (!spaceCode) { toast('اول یه فضا بساز یا بهش بپیوند'); return; }
+      $('modeSpace').classList.add('active'); $('modeMine').classList.remove('active');
+      map.removeLayer(mineLayer); spaceLayer.addTo(map); mapMode = 'space';
+    };
+  }
+
+  // ---------- tag sheet ----------
+  function myEntryCount(){ return personalEntries.length; }
+
+  function renderLayersInSheet(){
+    const host = $('layersHost');
+    host.innerHTML = '';
+    LAYERS.forEach(layer => {
+      const locked = myEntryCount() < layer.unlockAt;
+      const block = document.createElement('div');
+      block.className = 'layer-block';
+      const head = document.createElement('div');
+      head.className = 'layer-head';
+      head.innerHTML = `<span class="dot" style="background:${COLORS[layer.id]}"></span><span class="layer-name">${layer.name}</span>` +
+        (locked ? `<span class="lock-note">🔒 بعد از ${toFa(layer.unlockAt)} ثبت باز می‌شود</span>` : '');
+      block.appendChild(head);
+      const chips = document.createElement('div');
+      chips.className = 'chips';
+      layer.tags.forEach(tag => {
+        const chip = document.createElement('button');
+        chip.className = 'chip';
+        chip.textContent = tag;
+        chip.dataset.tag = tag;
+        chip.dataset.color = COLORS[layer.id];
+        if (locked) chip.classList.add('disabled');
+        chip.onclick = () => {
+          if (locked) return;
+          if (selectedTags.includes(tag)) {
+            selectedTags = selectedTags.filter(t => t !== tag);
+          } else {
+            if (selectedTags.length >= 4) { toast('حداکثر ۴ مولفه'); return; }
+            selectedTags.push(tag);
+          }
+          renderLayersInSheet();
+          updateSubmitState();
+        };
+        if (selectedTags.includes(tag)) {
+          chip.classList.add('selected');
+          chip.style.background = COLORS[layer.id];
+          chip.style.borderColor = COLORS[layer.id];
+        }
+        chips.appendChild(chip);
+      });
+      block.appendChild(chips);
+      host.appendChild(block);
+    });
+    $('tagCounter').textContent = `تا ۴ مولفه انتخاب کن · ${toFa(selectedTags.length)}/۴`;
+  }
+
+  function updateSubmitState(){
+    const btn = $('submitEntry');
+    if (selectedTags.length > 0) { btn.className = 'btn-main enabled'; }
+    else { btn.className = 'btn-main disabled'; }
+  }
+
+  function openSheet(){
+    selectedTags = [];
+    $('captionInput').value = '';
+    $('capCount').textContent = '0';
+    renderLayersInSheet();
+    updateSubmitState();
+    $('sheetOverlay').classList.add('show');
+  }
+  function closeSheet(){ $('sheetOverlay').classList.remove('show'); }
+
+  function bindSheet(){
+    $('captionInput').addEventListener('input', (e) => { $('capCount').textContent = e.target.value.length; });
+    $('cancelEntry').onclick = closeSheet;
+    $('sheetOverlay').addEventListener('click', (e) => { if (e.target.id === 'sheetOverlay') closeSheet(); });
+    $('fab').onclick = () => {
+      pendingLatLng = map.getCenter();
+      openSheet();
+    };
+    $('submitEntry').onclick = async () => {
+      if (selectedTags.length === 0 || !pendingLatLng) return;
+      if (!nickname) { toast('اول یه اسم انتخاب کن'); $('onboard').style.display='flex'; return; }
+
+      const row = {
+        device_id: deviceId,
+        nickname,
+        space_code: spaceCode || null,
+        lat: pendingLatLng.lat,
+        lng: pendingLatLng.lng,
+        tags: selectedTags.slice(),
+        caption: $('captionInput').value.trim() || 'بدون روایت',
+      };
+
+      let saved = null;
+      try { saved = await sbInsert(row); } catch(e){ warnNetOnce(); }
+
+      const now = new Date();
+      const entry = saved ? mapRow(saved) : {
+        id: 'local-' + Date.now(),
+        nickname,
+        date: now.toLocaleDateString('fa-IR'),
+        time: now.toLocaleTimeString('fa-IR', { hour:'2-digit', minute:'2-digit' }),
+        lat: row.lat, lng: row.lng, tags: row.tags, caption: row.caption,
+      };
+
+      personalEntries.unshift(entry);
+      renderMineMarkers();
+      renderAtlas();
+
+      if (spaceCode) {
+        spaceEntries.unshift(entry);
+        renderSpaceMarkers();
+        renderSpaceInfo();
+      }
+      closeSheet();
+      toast(saved ? 'ثبت شد' : 'ثبت شد (فقط محلی — بعداً همگام‌سازی می‌شه)');
+    };
+  }
+
+  // ---------- atlas ----------
+  function renderAtlas(){
+    $('atlasCount').textContent = `${toFa(personalEntries.length)} تجربه ثبت‌شده`;
+    const list = $('atlasList');
+    if (personalEntries.length === 0) {
+      list.innerHTML = `<div class="empty">هنوز چیزی ثبت نکردی. از تب نقشه شروع کن.</div>`;
+      return;
+    }
+    list.innerHTML = personalEntries.map(e => `
+      <div class="entry">
+        <div class="rail"></div>
+        <div class="pin"></div>
+        <div class="meta">${e.date} · ${e.time}</div>
+        <div class="place">${e.lat.toFixed(3)}N ${e.lng.toFixed(3)}E</div>
+        <div class="tagrow">${e.tags.map(t => `<span class="tag-pill">${t}</span>`).join('')}</div>
+        <div class="caption-text">${e.caption}</div>
+      </div>
+    `).join('');
+  }
+
+  // ---------- space ----------
+  function bindSpace(){
+    $('spaceJoinBtn').onclick = async () => {
+      const code = $('spaceInput').value.trim();
+      if (!code) { toast('یه کد وارد کن'); return; }
+      if (!nickname) { toast('اول یه اسم انتخاب کن'); $('onboard').style.display='flex'; return; }
+      spaceCode = code;
+      try {
+        const rows = await sbQuery(`space_code=eq.${encodeURIComponent(code)}&order=created_at.desc`);
+        spaceEntries = rows.map(mapRow);
+      } catch(e){ warnNetOnce(); spaceEntries = []; }
+      renderSpaceMarkers();
+      renderSpaceInfo();
+      toast('به فضای «' + code + '» پیوستی');
+    };
+  }
+
+  function renderSpaceInfo(){
+    const host = $('spaceInfo');
+    if (!spaceCode) { host.innerHTML = ''; return; }
+    const members = [...new Set(spaceEntries.map(e => e.nickname))];
+    const myTags = new Set(personalEntries.flatMap(e => e.tags));
+    const otherTagCount = {};
+    spaceEntries.filter(e => e.nickname !== nickname).forEach(e => {
+      e.tags.forEach(t => { otherTagCount[t] = (otherTagCount[t]||0)+1; });
+    });
+    const shared = Object.keys(otherTagCount).filter(t => myTags.has(t))
+      .sort((a,b)=>otherTagCount[b]-otherTagCount[a]).slice(0,3);
+
+    host.innerHTML = `
+      <div class="stat-card">
+        <div class="stat-num">${toFa(spaceEntries.length)}</div>
+        <div class="stat-label">ثبت مشترک در فضای «${spaceCode}»</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-num">${toFa(members.length)}</div>
+        <div class="stat-label">عضو فعال</div>
+      </div>
+      ${shared.length ? `
+      <div class="stat-card">
+        <div class="stat-label" style="margin-bottom:8px;">اشتراکات موضوعی این فضا با تو</div>
+        <div class="tagrow">${shared.map(t=>`<span class="tag-pill">${t}</span>`).join('')}</div>
+      </div>` : ''}
+      <p class="sub-p" style="margin-top:14px;">اعضا: ${members.join('، ') || '—'}</p>
+    `;
+  }
+
+  // ---------- nav ----------
+  function bindNav(){
+    document.querySelectorAll('.bottomnav button').forEach(btn => {
+      btn.onclick = () => {
+        document.querySelectorAll('.bottomnav button').forEach(b=>b.classList.remove('active'));
+        btn.classList.add('active');
+        document.querySelectorAll('.view').forEach(v=>v.classList.remove('active'));
+        $('view-' + btn.dataset.tab).classList.add('active');
+        if (btn.dataset.tab === 'map') setTimeout(() => map.invalidateSize(), 50);
+      };
+    });
+  }
+
+  init();
+})();
+</script>
+</body>
+</html>
