@@ -75,6 +75,9 @@
   .tagrow { display:flex; flex-wrap:wrap; gap:5px; margin-bottom:5px; }
   .tag-pill { font-size:10.5px; padding:2px 8px; border-radius:999px; background:var(--paper-dim); color:var(--text-dark); }
   .caption-text { font-size:13px; color:var(--text-muted); line-height:1.6; }
+  .entry-actions { display:flex; gap:14px; margin-top:6px; }
+  .entry-actions button { background:none; border:none; padding:0; font-family:'Vazirmatn',sans-serif; font-size:11.5px; color:var(--text-muted); cursor:pointer; text-decoration:underline; }
+  .entry-actions button.danger { color:var(--rose-dim); }
   .empty { text-align:center; color:var(--text-muted); font-size:12px; padding:40px 20px; }
 
   .field { width:100%; padding:10px 12px; border-radius:8px; border:1px solid var(--paper-line); background:var(--paper-dim); color:var(--text-dark); font-family:'Vazirmatn',sans-serif; font-size:13px; outline:none; margin-bottom:10px; }
@@ -106,9 +109,17 @@
 
   <div class="onboard-overlay" id="onboard">
     <h2>اطلس تجربه‌ی شهر</h2>
-    <p>یه اسم کوتاه انتخاب کن. این اسم روی ثبت‌هایی که با فضای مشترک به اشتراک می‌ذاری دیده می‌شه.</p>
-    <input id="nickInput" placeholder="مثلاً: احسان" maxlength="20" />
-    <button id="nickBtn">شروع</button>
+    <div id="onboardStep1">
+      <p>با ایمیلت وارد شو. یه لینک ورود برات می‌فرستیم، بدون رمز عبور.</p>
+      <input id="emailInput" type="email" placeholder="ایمیلت" />
+      <button id="emailBtn">ارسال لینک ورود</button>
+      <p id="emailSentMsg" style="display:none;color:#9FAAA8;font-size:11px;margin-top:10px;">لینک ورود به ایمیلت فرستاده شد. بازش کن تا برگردی اینجا.</p>
+    </div>
+    <div id="onboardStep2" style="display:none;">
+      <p>یه اسم کوتاه برای نمایش انتخاب کن.</p>
+      <input id="nickInput" placeholder="مثلاً: احسان" maxlength="20" />
+      <button id="nickBtn">شروع</button>
+    </div>
   </div>
 
   <div class="topbar">
@@ -131,6 +142,14 @@
       <h1 class="h">اطلس من</h1>
       <p class="sub-p" id="atlasCount">۰ تجربه ثبت‌شده</p>
       <div id="atlasList"></div>
+    </div>
+  </div>
+
+  <div class="view" id="view-shared">
+    <div class="scroll">
+      <button id="sharedBack" class="btn-ghost" style="width:auto;padding:6px 14px;margin-bottom:14px;">→ باز کردن اطلس تجربه‌ی شهر</button>
+      <h1 class="h">یک تجربه‌ی به‌اشتراک‌گذاشته‌شده</h1>
+      <div id="sharedEntryHost" style="margin-top:14px;"></div>
     </div>
   </div>
 
@@ -189,16 +208,17 @@
 </div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
 <script>
 (function(){
   // ---------- Supabase config ----------
   const SUPABASE_URL = 'https://rbdpzdappocziinidiql.supabase.co';
   const SUPABASE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InJiZHB6ZGFwcG9jemlpbmlkaXFsIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODgwMDQzMTAsImV4cCI6MjEwMzU4MDMxMH0.WDZdzlATBS5mLR3Gu91rSqEW9nLQ46SmCN05m98ysyk';
+  const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
   const COLORS = { custom: '#6E5C46' };
   const TEHRAN = [35.7219, 51.3347];
   let nickname = null;
-  let deviceId = null;
   let personalEntries = [];
   let spaceCode = null;
   let spaceEntries = [];
@@ -222,38 +242,24 @@
     toast('اتصال به دیتابیس برقرار نشد؛ فعلاً فقط در همین جلسه کار می‌کنه');
   }
 
-  // ---------- local device identity (safe here — this is a normal hosted page, not a Claude artifact) ----------
-  function getDeviceId(){
-    let id = localStorage.getItem('atlas_device_id');
-    if (!id) {
-      id = (crypto.randomUUID ? crypto.randomUUID() : 'd-' + Date.now() + '-' + Math.random().toString(16).slice(2));
-      localStorage.setItem('atlas_device_id', id);
-    }
-    return id;
-  }
+  // ---------- auth & identity ----------
+  let userId = null;
+  let userEmail = null;
 
-  // ---------- Supabase REST helpers ----------
+  // ---------- Supabase data helpers (via supabase-js, so RLS sees the logged-in user) ----------
   async function sbInsert(row){
-    const res = await fetch(`${SUPABASE_URL}/rest/v1/entries`, {
-      method: 'POST',
-      headers: {
-        'apikey': SUPABASE_KEY,
-        'Authorization': `Bearer ${SUPABASE_KEY}`,
-        'Content-Type': 'application/json',
-        'Prefer': 'return=representation'
-      },
-      body: JSON.stringify(row)
-    });
-    if (!res.ok) throw new Error('insert failed: ' + res.status + ' ' + (await res.text()));
-    const data = await res.json();
+    const { data, error } = await sb.from('entries').insert(row).select();
+    if (error) throw error;
     return data[0];
   }
-  async function sbQuery(qs){
-    const res = await fetch(`${SUPABASE_URL}/rest/v1/entries?${qs}`, {
-      headers: { 'apikey': SUPABASE_KEY, 'Authorization': `Bearer ${SUPABASE_KEY}` }
-    });
-    if (!res.ok) throw new Error('query failed: ' + res.status + ' ' + (await res.text()));
-    return res.json();
+  async function sbUpdate(id, patch){
+    const { data, error } = await sb.from('entries').update(patch).eq('id', id).select();
+    if (error) throw error;
+    return data[0];
+  }
+  async function sbDelete(id){
+    const { error } = await sb.from('entries').delete().eq('id', id);
+    if (error) throw error;
   }
   function mapRow(row){
     const d = new Date(row.created_at);
@@ -266,24 +272,23 @@
       lng: row.lng,
       tags: row.tags || [],
       caption: row.caption || 'بدون روایت',
+      owner: row.user_id === userId,
     };
   }
 
   async function loadPersonalEntries(){
     try {
-      const rows = await sbQuery(`device_id=eq.${encodeURIComponent(deviceId)}&order=created_at.desc`);
-      personalEntries = rows.map(mapRow);
+      const { data, error } = await sb.from('entries').select('*').eq('user_id', userId).order('created_at', { ascending:false });
+      if (error) throw error;
+      personalEntries = data.map(mapRow);
     } catch(e){ warnNetOnce(); personalEntries = personalEntries || []; }
   }
 
   async function loadCustomTags(){
     try {
-      const res = await fetch(`${SUPABASE_URL}/rest/v1/tags?select=label&order=label.asc`, {
-        headers: { 'apikey': SUPABASE_KEY, 'Authorization': `Bearer ${SUPABASE_KEY}` }
-      });
-      if (!res.ok) throw new Error('tags query failed: ' + res.status);
-      const rows = await res.json();
-      customTags = rows.map(r => r.label);
+      const { data, error } = await sb.from('tags').select('label').order('label', { ascending:true });
+      if (error) throw error;
+      customTags = data.map(r => r.label);
     } catch(e){ warnNetOnce(); }
   }
 
@@ -304,8 +309,13 @@
     }).join('');
   }
 
+  function shareUrl(id){
+    return `${window.location.origin}${window.location.pathname}?e=${id}`;
+  }
+
   function renderEntryCard(e, opts={}){
     const anon = !!opts.anon;
+    const showActions = !!opts.actions && e.owner;
     const nameBit = (!anon && e.nickname) ? ' · ' + escapeHtml(e.nickname) : '';
     const lat = anon ? e.lat.toFixed(2) : e.lat.toFixed(3);
     const lng = anon ? e.lng.toFixed(2) : e.lng.toFixed(3);
@@ -317,6 +327,12 @@
         <div class="place">${lat}N ${lng}E${anon ? ' (تقریبی)' : ''}</div>
         <div class="tagrow">${e.tags.map(t => `<span class="tag-pill" data-tag="${escapeHtml(t)}">${escapeHtml(t)}</span>`).join('')}</div>
         <div class="caption-text">${linkifyCaption(e.caption)}</div>
+        ${showActions ? `
+        <div class="entry-actions">
+          <button data-edit="${e.id}">ویرایش</button>
+          <button data-share="${e.id}">اشتراک‌گذاری</button>
+          <button class="danger" data-del="${e.id}">حذف</button>
+        </div>` : ''}
       </div>
     `;
   }
@@ -339,9 +355,9 @@
 
   async function loadTagPage(tag){
     try {
-      const value = 'cs.{' + tag + '}';
-      const rows = await sbQuery(`tags=${encodeURIComponent(value)}&order=created_at.desc&limit=200`);
-      const entries = rows.map(mapRow);
+      const { data, error } = await sb.from('entries').select('*').contains('tags', [tag]).order('created_at', { ascending:false }).limit(200);
+      if (error) throw error;
+      const entries = data.map(mapRow);
       $('tagPageCount').textContent = `${toFa(entries.length)} ثبت در سراسر شهر با این تگ`;
       $('tagPageList').innerHTML = entries.length
         ? entries.map(e => renderEntryCard(e, { anon: true })).join('')
@@ -366,50 +382,93 @@
 
   async function createCustomTag(label){
     try {
-      const res = await fetch(`${SUPABASE_URL}/rest/v1/tags`, {
-        method: 'POST',
-        headers: {
-          'apikey': SUPABASE_KEY,
-          'Authorization': `Bearer ${SUPABASE_KEY}`,
-          'Content-Type': 'application/json',
-          'Prefer': 'return=minimal,resolution=ignore-duplicates'
-        },
-        body: JSON.stringify({ label })
-      });
-      if (!res.ok && res.status !== 409) throw new Error('tag insert failed: ' + res.status);
+      const { error } = await sb.from('tags').insert({ label });
+      if (error && error.code !== '23505') throw error; // 23505 = unique violation, fine
     } catch(e){ warnNetOnce(); }
     if (!customTags.includes(label)) customTags.push(label);
   }
 
-  // ---------- onboarding ----------
-  async function init(){
-    deviceId = getDeviceId();
-    nickname = localStorage.getItem('atlas_nickname');
-    if (nickname) {
-      $('onboard').style.display = 'none';
-      $('nickLabel').textContent = nickname;
-    } else {
-      $('onboard').style.display = 'flex';
-    }
+  // ---------- auth flow ----------
+  function showStep(step){
+    $('onboardStep1').style.display = step === 1 ? 'block' : 'none';
+    $('onboardStep2').style.display = step === 2 ? 'block' : 'none';
+    $('onboard').style.display = 'flex';
+  }
+
+  async function afterLogin(session){
+    userId = session.user.id;
+    userEmail = session.user.email;
+    nickname = session.user.user_metadata && session.user.user_metadata.nickname;
+    if (!nickname) { showStep(2); return; }
+    $('onboard').style.display = 'none';
+    $('nickLabel').textContent = nickname;
+    await startApp();
+  }
+
+  let appStarted = false;
+  async function startApp(){
+    if (appStarted) { renderAtlas(); return; }
+    appStarted = true;
+    await loadPersonalEntries();
+    await loadCustomTags();
+    renderAtlas();
+    renderMineMarkers();
+  }
+
+  function bindAuth(){
+    $('emailBtn').onclick = async () => {
+      const email = $('emailInput').value.trim();
+      if (!email) return;
+      $('emailBtn').disabled = true;
+      try {
+        const { error } = await sb.auth.signInWithOtp({
+          email,
+          options: { emailRedirectTo: window.location.origin + window.location.pathname }
+        });
+        if (error) throw error;
+        $('emailSentMsg').style.display = 'block';
+      } catch(e){
+        toast('ارسال لینک ناموفق بود، دوباره امتحان کن');
+      }
+      $('emailBtn').disabled = false;
+    };
     $('nickBtn').onclick = async () => {
       const v = $('nickInput').value.trim();
       if (!v) return;
       nickname = v;
-      localStorage.setItem('atlas_nickname', nickname);
+      try { await sb.auth.updateUser({ data: { nickname: v } }); } catch(e){ warnNetOnce(); }
       $('onboard').style.display = 'none';
       $('nickLabel').textContent = nickname;
+      await startApp();
     };
+  }
 
-    await loadPersonalEntries();
-    await loadCustomTags();
+  // ---------- onboarding ----------
+  async function init(){
+    bindAuth();
     initMap();
-    renderAtlas();
     bindNav();
     bindMapMode();
     bindSheet();
     bindSpace();
     bindTagPage();
-    renderMineMarkers();
+    bindShared();
+    bindEntryActions();
+
+    // A shared entry link should open for anyone, logged in or not.
+    await maybeShowSharedEntry();
+
+    const { data: { session } } = await sb.auth.getSession();
+    if (session) {
+      await afterLogin(session);
+    } else {
+      const hasShared = !!new URLSearchParams(window.location.search).get('e');
+      if (!hasShared) showStep(1);
+    }
+
+    sb.auth.onAuthStateChange((event, session) => {
+      if (event === 'SIGNED_IN' && session && !userId) { afterLogin(session); }
+    });
   }
 
   // ---------- map ----------
@@ -437,7 +496,7 @@
     window.addEventListener('orientationchange', () => setTimeout(() => map && map.invalidateSize(), 200));
 
     map.on('click', (e) => {
-      if (!nickname) { $('onboard').style.display = 'flex'; return; }
+      if (!userId) { $('onboard').style.display = 'flex'; return; }
       pendingLatLng = e.latlng;
       openSheet();
     });
@@ -578,19 +637,23 @@
     });
   }
 
-  function openSheet(){
-    selectedTags = [];
-    $('captionInput').value = '';
-    $('capCount').textContent = '0';
+  let editingEntryId = null;
+
+  function openSheet(editEntry){
+    editingEntryId = editEntry ? editEntry.id : null;
+    selectedTags = editEntry ? editEntry.tags.slice() : [];
+    $('captionInput').value = editEntry ? editEntry.caption : '';
+    $('capCount').textContent = String($('captionInput').value.length);
     $('tagSearchInput').value = '';
     $('tagSuggestions').style.display = 'none';
     $('textSuggestRow').style.display = 'none';
+    $('submitEntry').textContent = editEntry ? 'ذخیره‌ی ویرایش' : 'ثبت روی نقشه';
     renderSelectedChips();
     updateSubmitState();
     loadCustomTags();
     $('sheetOverlay').classList.add('show');
   }
-  function closeSheet(){ $('sheetOverlay').classList.remove('show'); }
+  function closeSheet(){ $('sheetOverlay').classList.remove('show'); editingEntryId = null; }
 
   function bindSheet(){
     $('captionInput').addEventListener('input', (e) => {
@@ -603,23 +666,38 @@
     $('sheetOverlay').addEventListener('click', (e) => { if (e.target.id === 'sheetOverlay') closeSheet(); });
     bindTagSearch();
     $('fab').onclick = () => {
-      if (!nickname) { $('onboard').style.display = 'flex'; return; }
+      if (!userId) { $('onboard').style.display = 'flex'; return; }
       pendingLatLng = map.getCenter();
       openSheet();
     };
     $('submitEntry').onclick = async () => {
       const captionVal = $('captionInput').value.trim();
-      if (!captionVal || !pendingLatLng) return;
-      if (!nickname) { toast('اول یه اسم انتخاب کن'); $('onboard').style.display='flex'; return; }
+      if (!captionVal) return;
+      if (!userId) { toast('اول وارد شو'); $('onboard').style.display='flex'; return; }
 
+      if (editingEntryId) {
+        try {
+          const updated = await sbUpdate(editingEntryId, { tags: selectedTags.slice(), caption: captionVal });
+          const idx = personalEntries.findIndex(e => e.id === editingEntryId);
+          if (idx > -1) personalEntries[idx] = mapRow(updated);
+          renderMineMarkers();
+          renderAtlas();
+          closeSheet();
+          toast('ویرایش شد');
+        } catch(e){ warnNetOnce(); toast('ویرایش ناموفق بود'); }
+        return;
+      }
+
+      if (!pendingLatLng) return;
       const row = {
-        device_id: deviceId,
+        user_id: userId,
+        device_id: userId,
         nickname,
         space_code: spaceCode || null,
         lat: pendingLatLng.lat,
         lng: pendingLatLng.lng,
         tags: selectedTags.slice(),
-        caption: $('captionInput').value.trim() || 'بدون روایت',
+        caption: captionVal,
       };
 
       let saved = null;
@@ -632,6 +710,7 @@
         date: now.toLocaleDateString('fa-IR'),
         time: now.toLocaleTimeString('fa-IR', { hour:'2-digit', minute:'2-digit' }),
         lat: row.lat, lng: row.lng, tags: row.tags, caption: row.caption,
+        owner: true,
       };
 
       personalEntries.unshift(entry);
@@ -653,8 +732,66 @@
     $('atlasCount').textContent = `${toFa(personalEntries.length)} تجربه ثبت‌شده`;
     const list = $('atlasList');
     list.innerHTML = personalEntries.length
-      ? personalEntries.map(renderEntryCard).join('')
+      ? personalEntries.map(e => renderEntryCard(e, { actions: true })).join('')
       : `<div class="empty">هنوز چیزی ثبت نکردی. از تب نقشه شروع کن.</div>`;
+  }
+
+  function bindEntryActions(){
+    document.addEventListener('click', async (e) => {
+      const editBtn = e.target.closest('[data-edit]');
+      if (editBtn) {
+        const entry = personalEntries.find(x => x.id === editBtn.dataset.edit);
+        if (entry) { pendingLatLng = { lat: entry.lat, lng: entry.lng }; openSheet(entry); }
+        return;
+      }
+      const shareBtn = e.target.closest('[data-share]');
+      if (shareBtn) {
+        const url = shareUrl(shareBtn.dataset.share);
+        try {
+          if (navigator.share) { await navigator.share({ title: 'اطلس تجربه‌ی شهر', url }); }
+          else { await navigator.clipboard.writeText(url); toast('لینک کپی شد'); }
+        } catch(err){ /* user cancelled share sheet — ignore */ }
+        return;
+      }
+      const delBtn = e.target.closest('[data-del]');
+      if (delBtn) {
+        if (!confirm('این تجربه حذف بشه؟ این کار برگشت‌ناپذیره.')) return;
+        try {
+          await sbDelete(delBtn.dataset.del);
+          personalEntries = personalEntries.filter(x => x.id !== delBtn.dataset.del);
+          renderMineMarkers();
+          renderAtlas();
+          toast('حذف شد');
+        } catch(err){ warnNetOnce(); toast('حذف ناموفق بود'); }
+      }
+    });
+  }
+
+  // ---------- public shared link ----------
+  function bindShared(){
+    $('sharedBack').onclick = () => {
+      document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
+      $('view-map').classList.add('active');
+      setTimeout(() => map && map.invalidateSize(), 50);
+      const url = new URL(window.location.href);
+      url.searchParams.delete('e');
+      window.history.replaceState({}, '', url);
+    };
+  }
+
+  async function maybeShowSharedEntry(){
+    const id = new URLSearchParams(window.location.search).get('e');
+    if (!id) return;
+    document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
+    $('view-shared').classList.add('active');
+    $('sharedEntryHost').innerHTML = '<div class="empty">در حال بارگذاری...</div>';
+    try {
+      const { data, error } = await sb.from('entries').select('*').eq('id', id).single();
+      if (error) throw error;
+      $('sharedEntryHost').innerHTML = renderEntryCard(mapRow(data));
+    } catch(e){
+      $('sharedEntryHost').innerHTML = '<div class="empty">این ثبت پیدا نشد یا حذف شده.</div>';
+    }
   }
 
   // ---------- space ----------
@@ -662,11 +799,12 @@
     $('spaceJoinBtn').onclick = async () => {
       const code = $('spaceInput').value.trim();
       if (!code) { toast('یه کد وارد کن'); return; }
-      if (!nickname) { toast('اول یه اسم انتخاب کن'); $('onboard').style.display='flex'; return; }
+      if (!userId) { toast('اول وارد شو'); $('onboard').style.display='flex'; return; }
       spaceCode = code;
       try {
-        const rows = await sbQuery(`space_code=eq.${encodeURIComponent(code)}&order=created_at.desc`);
-        spaceEntries = rows.map(mapRow);
+        const { data, error } = await sb.from('entries').select('*').eq('space_code', code).order('created_at', { ascending:false });
+        if (error) throw error;
+        spaceEntries = data.map(mapRow);
       } catch(e){ warnNetOnce(); spaceEntries = []; }
       renderSpaceMarkers();
       renderSpaceInfo();
