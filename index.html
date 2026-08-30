@@ -163,7 +163,7 @@
         <div id="textSuggestChips" class="chips"></div>
       </div>
 
-      <p class="sub-p" id="tagCounter" style="margin-bottom:6px;">تگ‌های این نقطه · ۰/۴</p>
+      <p class="sub-p" id="tagCounter" style="margin-bottom:6px;">تگ‌های این نقطه</p>
       <div id="selectedChipsRow" class="chips" style="margin-bottom:10px;"></div>
 
       <div style="position:relative;margin-bottom:16px;">
@@ -304,13 +304,17 @@
     }).join('');
   }
 
-  function renderEntryCard(e){
+  function renderEntryCard(e, opts={}){
+    const anon = !!opts.anon;
+    const nameBit = (!anon && e.nickname) ? ' · ' + escapeHtml(e.nickname) : '';
+    const lat = anon ? e.lat.toFixed(2) : e.lat.toFixed(3);
+    const lng = anon ? e.lng.toFixed(2) : e.lng.toFixed(3);
     return `
       <div class="entry">
         <div class="rail"></div>
         <div class="pin"></div>
-        <div class="meta">${e.date} · ${e.time}${e.nickname ? ' · ' + escapeHtml(e.nickname) : ''}</div>
-        <div class="place">${e.lat.toFixed(3)}N ${e.lng.toFixed(3)}E</div>
+        <div class="meta">${e.date} · ${e.time}${nameBit}</div>
+        <div class="place">${lat}N ${lng}E${anon ? ' (تقریبی)' : ''}</div>
         <div class="tagrow">${e.tags.map(t => `<span class="tag-pill" data-tag="${escapeHtml(t)}">${escapeHtml(t)}</span>`).join('')}</div>
         <div class="caption-text">${linkifyCaption(e.caption)}</div>
       </div>
@@ -340,7 +344,7 @@
       const entries = rows.map(mapRow);
       $('tagPageCount').textContent = `${toFa(entries.length)} ثبت در سراسر شهر با این تگ`;
       $('tagPageList').innerHTML = entries.length
-        ? entries.map(renderEntryCard).join('')
+        ? entries.map(e => renderEntryCard(e, { anon: true })).join('')
         : '<div class="empty">هنوز کسی این تگ رو ثبت نکرده.</div>';
     } catch(e){
       warnNetOnce();
@@ -484,7 +488,6 @@
     if (selectedTags.includes(tag)) {
       selectedTags = selectedTags.filter(t => t !== tag);
     } else {
-      if (selectedTags.length >= 4) { toast('حداکثر ۴ تگ'); return; }
       selectedTags.push(tag);
     }
     renderSelectedChips();
@@ -502,7 +505,9 @@
         `).join('')
       : `<span class="sub-p" style="margin:0;">هنوز تگی انتخاب نشده</span>`;
     host.querySelectorAll('button[data-tag]').forEach(btn => { btn.onclick = () => toggleTag(btn.dataset.tag); });
-    $('tagCounter').textContent = `تگ‌های این نقطه · ${toFa(selectedTags.length)}/۴`;
+    $('tagCounter').textContent = selectedTags.length
+      ? `${toFa(selectedTags.length)} تگ این نقطه`
+      : `تگ‌های این نقطه`;
   }
 
   let scanTimer = null;
@@ -550,7 +555,6 @@
     if (addEl) {
       addEl.onclick = async () => {
         const label = addEl.dataset.newtag;
-        if (selectedTags.length >= 4) { toast('حداکثر ۴ تگ'); return; }
         await createCustomTag(label);
         selectedTags.push(label);
         renderSelectedChips();
